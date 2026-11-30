@@ -17,6 +17,11 @@ import {
   isUnsignedType,
   stringToType,
 } from '../../../../../util/conversion.js';
+import {
+  kRepresentativeStorageTextureTypeParameters,
+  skipIfStorageTextureReadAccessNotSupported,
+} from '../../../../../util/texture.js';
+import { kAccessModes } from '../../../../types.js';
 import { ShaderValidationTest } from '../../../shader_validation_test.js';
 
 import {
@@ -229,6 +234,31 @@ Validates that only incorrect level arguments are rejected by ${builtin}
     const expectSuccess =
       isConvertible(levelArgType, Type.i32) || isConvertible(levelArgType, Type.u32);
     t.expectCompileResult(expectSuccess, code);
+  });
+
+g.test('level_argument,storage')
+  .specURL('https://gpuweb.github.io/gpuweb/wgsl/#texturedimensions')
+  .desc('Storage texture dimensions can be queried with any access mode but not with a mip level.')
+  .paramsSubcasesOnly(u =>
+    u
+      .combine('textureType', kStorageTextureTypes)
+      .combine('formatOrFamily', kRepresentativeStorageTextureTypeParameters)
+      .combine('access', kAccessModes)
+      .combine('hasLevel', [false, true])
+  )
+  .fn(t => {
+    const { textureType, formatOrFamily, access, hasLevel } = t.params;
+    skipIfStorageTextureReadAccessNotSupported(t, access);
+    const { returnType } = kValidTextureDimensionParameterTypesForStorageTextures[textureType];
+    t.expectCompileResult(
+      !hasLevel,
+      `
+@group(0) @binding(0) var t: ${textureType}<${formatOrFamily}, ${access}>;
+@compute @workgroup_size(1) fn main() {
+  let v: ${returnType} = textureDimensions(t${hasLevel ? ', 0u' : ''});
+}
+`
+    );
   });
 
 g.test('texture_type,non_storage')

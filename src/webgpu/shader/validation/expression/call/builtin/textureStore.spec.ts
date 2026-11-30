@@ -22,6 +22,17 @@ import {
   VectorType,
   isUnsignedType,
 } from '../../../../../util/conversion.js';
+import {
+  isStorageTextureFamilyType,
+  kStorageTextureFamilyScalar,
+  kStorageTextureFormatFamilies,
+  kStorageTextureScalarTypes,
+} from '../../../../../util/texture/base.js';
+import {
+  kRepresentativeStorageTextureFamilyFormat,
+  skipIfStorageTextureReadAccessNotSupported,
+} from '../../../../../util/texture.js';
+import { kAccessModes } from '../../../../types.js';
 import { ShaderValidationTest } from '../../../shader_validation_test.js';
 
 import {
@@ -148,13 +159,15 @@ Validates that only incorrect value arguments are rejected by ${builtin}
       .combine('textureType', kTextureTypes)
       .combine('valueType', keysOf(kValuesTypes))
       .beginSubcases()
-      .combine('format', kPossibleStorageTextureFormats)
+      .combine('formatOrFamily', [...kPossibleStorageTextureFormats, ...kStorageTextureScalarTypes])
       .combine('value', [0, 1, 2])
   )
   .fn(t => {
-    const { textureType, valueType, format, value } = t.params;
-    t.skipIfTextureFormatNotSupported(format);
-    t.skipIfTextureFormatNotUsableWithStorageAccessMode('write-only', format);
+    const { textureType, valueType, formatOrFamily, value } = t.params;
+    if (!isStorageTextureFamilyType(formatOrFamily)) {
+      t.skipIfTextureFormatNotSupported(formatOrFamily);
+      t.skipIfTextureFormatNotUsableWithStorageAccessMode('write-only', formatOrFamily);
+    }
 
     const valueArgType = kValuesTypes[valueType];
     const args = [valueArgType.create(value)];
@@ -165,16 +178,51 @@ Validates that only incorrect value arguments are rejected by ${builtin}
     const valueWGSL = args.map(arg => arg.wgsl()).join(', ');
 
     const code = `
-@group(0) @binding(0) var t: ${textureType}<${format}, write>;
+@group(0) @binding(0) var t: ${textureType}<${formatOrFamily}, write>;
 @fragment fn fs() -> @location(0) vec4f {
   textureStore(t, ${coordWGSL}${arrayWGSL}, ${valueWGSL});
   return vec4f(0);
 }
 `;
-    const colorType = getTextureFormatColorType(format);
-    const requiredValueType = kTextureColorTypeToType[colorType];
+    const requiredValueType = isStorageTextureFamilyType(formatOrFamily)
+      ? Type.vec(4, Type[formatOrFamily])
+      : kTextureColorTypeToType[getTextureFormatColorType(formatOrFamily)];
     const expectSuccess = isConvertible(valueArgType, requiredValueType);
     t.expectCompileResult(expectSuccess, code);
+  });
+
+g.test('access_mode')
+  .specURL('https://gpuweb.github.io/gpuweb/wgsl/#texturestore')
+  .desc(
+    'Only writable storage textures support textureStore. Coordinates and array indices may independently be signed or unsigned.'
+  )
+  .paramsSubcasesOnly(u =>
+    u
+      .combine('textureType', kTextureTypes)
+      .combine('family', kStorageTextureFormatFamilies)
+      .combine('formatless', [false, true])
+      .combine('access', kAccessModes)
+      .combine('signedCoords', [true, false])
+      .expand('arrayIndex', ({ textureType }) =>
+        kValidTextureStoreParameterTypes[textureType].hasArrayIndexArg ? [', 0i', ', 0u'] : ['']
+      )
+  )
+  .fn(t => {
+    const { textureType, family, formatless, access, signedCoords, arrayIndex } = t.params;
+    const { coordsArgTypes } = kValidTextureStoreParameterTypes[textureType];
+    const coords = coordsArgTypes[signedCoords ? 0 : 1].create(0).wgsl();
+    const scalar = kStorageTextureFamilyScalar[family];
+    const formatOrFamily = formatless ? scalar : kRepresentativeStorageTextureFamilyFormat[family];
+    skipIfStorageTextureReadAccessNotSupported(t, access);
+    t.expectCompileResult(
+      access !== 'read',
+      `
+@group(0) @binding(0) var t: ${textureType}<${formatOrFamily}, ${access}>;
+@compute @workgroup_size(1) fn main() {
+  textureStore(t, ${coords}${arrayIndex}, vec4<${scalar}>());
+}
+`
+    );
   });
 
 g.test('texture_type,storage')
@@ -202,7 +250,7 @@ Validates that incompatible texture types don't work with ${builtin}
     const valueWGSL = valueType.create(0).wgsl();
 
     const code = `
-@group(0) @binding(1) var t: ${testTextureType.replace(', read', ', write')};
+@group(0) @binding(1) var t: ${testTextureType};
 @fragment fn fs() -> @location(0) vec4f {
   textureStore(t, ${coordWGSL}${arrayWGSL}, ${valueWGSL});
   return vec4f(0);

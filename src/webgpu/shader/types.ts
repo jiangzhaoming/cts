@@ -119,6 +119,7 @@ export const kAccessModeInfo = {
   write: { read: false, write: true },
   read_write: { read: true, write: true },
 } as const;
+export const kAccessModes = keysOf(kAccessModeInfo);
 
 export type AddressSpaceInfo = {
   // Variables in this address space must be declared in what scope?

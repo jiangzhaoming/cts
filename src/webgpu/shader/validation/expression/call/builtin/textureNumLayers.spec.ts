@@ -8,6 +8,7 @@ Validation tests for the ${builtin}() builtin.
 
 import { makeTestGroup } from '../../../../../../common/framework/test_group.js';
 import { keysOf, objectsToRecord } from '../../../../../../common/util/data_tables.js';
+import { kStorageTextureViewDimensions } from '../../../../../capability_info.js';
 import { kPossibleStorageTextureFormats } from '../../../../../format_info.js';
 import {
   Type,
@@ -15,12 +16,16 @@ import {
   isConvertible,
   stringToType,
 } from '../../../../../util/conversion.js';
+import { storageTextureType } from '../../../../../util/texture/base.js';
+import { kRepresentativeStorageTextureTypeParameters } from '../../../../../util/texture.js';
+import { kAccessModes } from '../../../../types.js';
 import { ShaderValidationTest } from '../../../shader_validation_test.js';
 
 import {
   getNonStorageTextureTypeWGSL,
   kNonStorageTextureTypeInfo,
   kTestTextureTypes,
+  skipIfTestTextureReadAccessNotSupported,
 } from './shader_builtin_utils.js';
 
 const kTextureNumLayersTextureTypesForNonStorageTextures = [
@@ -112,9 +117,22 @@ g.test('texture_type')
 Validates that incompatible texture types don't work with ${builtin}
 `
   )
-  .params(u => u.combine('testTextureType', kTestTextureTypes))
+  .params(u =>
+    u.combine(
+      'testTextureType',
+      new Set([
+        ...kTestTextureTypes,
+        ...kStorageTextureViewDimensions.flatMap(dimension =>
+          kRepresentativeStorageTextureTypeParameters.flatMap(parameter =>
+            kAccessModes.map(access => storageTextureType(dimension, parameter, access))
+          )
+        ),
+      ])
+    )
+  )
   .fn(t => {
     const { testTextureType } = t.params;
+    skipIfTestTextureReadAccessNotSupported(t, testTextureType);
     const code = `
 @group(0) @binding(1) var t: ${testTextureType};
 @fragment fn fs() -> @location(0) vec4f {

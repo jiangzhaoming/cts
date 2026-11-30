@@ -3,6 +3,33 @@ import { getBlockInfoForTextureFormat } from '../../format_info.js';
 import { align } from '../../util/math.js';
 import { reifyExtent3D } from '../../util/unions.js';
 
+// MAINTENANCE_TODO: Remove the cast once this feature is in @webgpu/types.
+export const kFormatlessStorageTextures = 'formatless-storage-textures' as GPUFeatureName;
+export const kStorageTextureFormatFamilies = ['float', 'sint', 'uint'] as const;
+
+export const kStorageTextureFamilyScalar = {
+  float: 'f32',
+  sint: 'i32',
+  uint: 'u32',
+} as const;
+
+export const kStorageTextureScalarTypes = Object.values(kStorageTextureFamilyScalar);
+
+/** Whether a WGSL FormatOrFamily argument is a formatless scalar type. */
+export function isStorageTextureFamilyType(
+  formatOrFamily: string
+): formatOrFamily is (typeof kStorageTextureScalarTypes)[number] {
+  return kStorageTextureScalarTypes.some(scalar => scalar === formatOrFamily);
+}
+
+export function storageTextureType(
+  dimension: GPUTextureViewDimension,
+  parameter: string,
+  access: string
+): string {
+  return `texture_storage_${dimension.replace('-', '_')}<${parameter}, ${access}>`;
+}
+
 export type SampleCoord = Required<GPUOrigin3DDict> & { sampleIndex?: number };
 
 /**

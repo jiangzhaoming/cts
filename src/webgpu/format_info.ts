@@ -2,6 +2,7 @@ import { isCompatibilityMode } from '../common/framework/test_config.js';
 import { keysOf } from '../common/util/data_tables.js';
 import { assert, unreachable, hasFeature } from '../common/util/util.js';
 
+import type { AccessMode } from './shader/types.js';
 import { align, roundDown } from './util/math.js';
 import { getTextureDimensionFromView } from './util/texture/base.js';
 import { ImageCopyType } from './util/texture/layout.js';
@@ -1724,6 +1725,7 @@ type TextureFormatInfo_TypeCheck = {
  * Lists of formats that might require features to be enabled
  * * kPossibleColorRenderableTextureFormats
  * * kPossibleStorageTextureFormats
+ * * kPossibleReadOnlyStorageTextureFormats
  * * kPossibleReadWriteStorageTextureFormats
  * * kPossibleMultisampledTextureFormats
  *
@@ -1887,7 +1889,11 @@ export const kPossibleStorageTextureFormats = [
   ...kTextureFormatsTier1EnablesStorageReadOnlyWriteOnly,
 ] as readonly RegularTextureFormat[];
 
-// Texture formats that may possibly be used as a storage texture.
+/** Storage texture formats that can support read-only access on some device. */
+export const kPossibleReadOnlyStorageTextureFormats: readonly RegularTextureFormat[] =
+  kPossibleStorageTextureFormats.filter(isTextureFormatPossiblyStorageReadable);
+
+// Texture formats that may possibly be used as a read-write storage texture.
 // Some may require certain features to be enabled.
 export const kPossibleReadWriteStorageTextureFormats = [
   ...kPossibleStorageTextureFormats.filter(f => kTextureFormatInfo[f].color?.readWriteStorage),
@@ -2609,7 +2615,7 @@ export function isTextureFormatPossiblyResolvable(format: GPUTextureFormat) {
 }
 
 /**
- * Returns true if a texture can possibly be used as a storage texture.
+ * Returns true if a format can possibly be used as a read-only storage texture.
  * The texture may require certain features to be enabled.
  */
 export function isTextureFormatPossiblyStorageReadable(format: GPUTextureFormat) {
@@ -2658,6 +2664,29 @@ export const kCompatModeUnsupportedStorageTextureFormats: readonly GPUTextureFor
 ] as const;
 
 /**
+ * Returns the optional feature that enables the requested storage access,
+ * separate from the format's own feature. `undefined` means there is no
+ * additional feature to request, not that the pair is supported. Use
+ * {@link isTextureFormatUsableWithStorageAccessMode} to check access on a device.
+ */
+export function getRequiredFeatureForStorageTextureAccess(
+  format: GPUTextureFormat,
+  access: GPUStorageTextureAccess | AccessMode
+): GPUFeatureName | undefined {
+  if (access === 'read_write' || access === 'read-write') {
+    return isTextureFormatTier2EnablesStorageReadWrite(format)
+      ? 'texture-formats-tier2'
+      : undefined;
+  }
+  if (format === 'bgra8unorm') {
+    return access === 'write' || access === 'write-only' ? 'bgra8unorm-storage' : undefined;
+  }
+  return isTextureFormatTier1EnablesStorageReadOnlyWriteOnly(format)
+    ? 'texture-formats-tier1'
+    : undefined;
+}
+
+/**
  * Return true if the format can be used as a write only storage texture.
  * Note: Some formats can be compiled in a shader but can not be used
  * in a pipeline or elsewhere. This function returns whether or not the format
@@ -2673,13 +2702,8 @@ function isTextureFormatUsableAsWriteOnlyStorageTexture(
       return false;
     }
   }
-  if (format === 'bgra8unorm' && hasFeature(features, 'bgra8unorm-storage')) {
-    return true;
-  }
-  if (
-    isTextureFormatTier1EnablesStorageReadOnlyWriteOnly(format) &&
-    hasFeature(features, 'texture-formats-tier1')
-  ) {
+  const feature = getRequiredFeatureForStorageTextureAccess(format, 'write');
+  if (feature !== undefined && hasFeature(features, feature)) {
     return true;
   }
   const info = kTextureFormatInfo[format];
@@ -2697,7 +2721,7 @@ function isTextureFormatUsableAsWriteOnlyStorageTexture(
 export function isTextureFormatUsableWithStorageAccessMode(
   features: GPUSupportedFeatures,
   format: GPUTextureFormat,
-  access: GPUStorageTextureAccess | 'read' | 'write' | 'read_write'
+  access: GPUStorageTextureAccess | AccessMode
 ) {
   switch (access) {
     case 'read':
@@ -2754,8 +2778,9 @@ function isTextureFormatUsableAsReadWriteStorageTexture(
   features: GPUSupportedFeatures,
   format: GPUTextureFormat
 ): boolean {
-  if (isTextureFormatTier2EnablesStorageReadWrite(format)) {
-    return hasFeature(features, 'texture-formats-tier2');
+  const feature = getRequiredFeatureForStorageTextureAccess(format, 'read_write');
+  if (feature !== undefined) {
+    return hasFeature(features, feature);
   }
   return !!kTextureFormatInfo[format].color?.readWriteStorage;
 }

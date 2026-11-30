@@ -289,6 +289,10 @@ export const kTextureViewDimensionInfo: {
 };
 /** List of all GPUTextureDimension values. */
 export const kTextureViewDimensions = keysOf(kTextureViewDimensionInfo);
+/** List of GPUTextureViewDimension values valid for storage bindings. */
+export const kStorageTextureViewDimensions = kTextureViewDimensions.filter(
+  dimension => kTextureViewDimensionInfo[dimension].storage
+);
 
 // Vertex formats
 

@@ -1,6 +1,13 @@
 import { keysOf } from '../../../../../../common/util/data_tables.js';
 import { assert } from '../../../../../../common/util/util.js';
+import { kStorageTextureViewDimensions } from '../../../../../capability_info.js';
+import type { GPUTestBase } from '../../../../../gpu_test.js';
 import { Type, scalarTypeOf } from '../../../../../util/conversion.js';
+import {
+  kStorageTextureScalarTypes,
+  storageTextureType,
+} from '../../../../../util/texture/base.js';
+import { skipIfStorageTextureReadAccessNotSupported } from '../../../../../util/texture.js';
 
 /**
  * Use to test that certain WGSL builtins are only available in the fragment stage.
@@ -114,6 +121,8 @@ export function getNonStorageTextureTypeWGSL(textureType: NonStorageTextureType,
   return info.noSuffix ? textureType : `${textureType}<${scalarTypeOf(texelType)}>`;
 }
 
+const kTestStorageTextureTypeParameters = ['rgba8unorm', 'r32uint', ...kStorageTextureScalarTypes];
+
 export const kTestTextureTypes = [
   'texture_1d<f32>',
   'texture_1d<u32>',
@@ -131,33 +140,40 @@ export const kTestTextureTypes = [
   'texture_multisampled_2d<u32>',
   'texture_depth_multisampled_2d',
   'texture_external',
-  'texture_storage_1d<rgba8unorm, read>',
-  'texture_storage_1d<r32uint, read>',
-  'texture_storage_2d<rgba8unorm, read>',
-  'texture_storage_2d<r32uint, read>',
-  'texture_storage_2d_array<rgba8unorm, read>',
-  'texture_storage_2d_array<r32uint, read>',
-  'texture_storage_3d<rgba8unorm, read>',
-  'texture_storage_3d<r32uint, read>',
+  // Use write access so texture-kind checks do not depend on the read-access language feature.
+  ...kStorageTextureViewDimensions.flatMap(dimension =>
+    kTestStorageTextureTypeParameters.map(parameter =>
+      storageTextureType(dimension, parameter, 'write')
+    )
+  ),
   'texture_depth_2d',
   'texture_depth_2d_array',
   'texture_depth_cube',
   'texture_depth_cube_array',
 ] as const;
 
-const kTextureTypeSuffixToType: { [key: string]: Type } = {
+const kTextureTypeParameterToType: { [key: string]: Type } = {
   f32: Type.vec4f,
-  u32: Type.vec4i,
-  'rgba8unorm, read': Type.vec4f,
-  'r32uint, read': Type.vec4u,
+  i32: Type.vec4i,
+  u32: Type.vec4u,
+  rgba8unorm: Type.vec4f,
+  r32uint: Type.vec4u,
 };
+
+/** Checks the read-access language feature for a generated storage texture type. */
+export function skipIfTestTextureReadAccessNotSupported(t: GPUTestBase, textureType: string) {
+  const match = /^texture_storage_\w+<[^,]+, (read|read_write)>$/.exec(textureType);
+  if (match) {
+    skipIfStorageTextureReadAccessNotSupported(t, match[1]);
+  }
+}
 
 /** @returns the base type and sample type for kTestTextureTypes */
 export function getSampleAndBaseTextureTypeForTextureType(
   textureType: (typeof kTestTextureTypes)[number]
 ): [string, Type] {
   const match = /^(.*?)<(.*?)>/.exec(textureType);
-  const sampleType = match ? kTextureTypeSuffixToType[match[2]] : Type.vec4f;
+  const sampleType = match ? kTextureTypeParameterToType[match[2].split(',')[0]] : Type.vec4f;
   assert(!!sampleType);
   return [match ? match[1] : textureType, sampleType];
 }

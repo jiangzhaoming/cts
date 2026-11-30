@@ -13,7 +13,7 @@ Validation tests for the ${builtin}() builtin.
 import { makeTestGroup } from '../../../../../../common/framework/test_group.js';
 import { keysOf, objectsToRecord } from '../../../../../../common/util/data_tables.js';
 import { assert } from '../../../../../../common/util/util.js';
-import { kAllTextureFormats, kPossibleStorageTextureFormats } from '../../../../../format_info.js';
+import { kPossibleReadOnlyStorageTextureFormats } from '../../../../../format_info.js';
 import {
   Type,
   kAllScalarsAndVectors,
@@ -23,6 +23,15 @@ import {
   isUnsignedType,
   stringToType,
 } from '../../../../../util/conversion.js';
+import {
+  isStorageTextureFamilyType,
+  kStorageTextureScalarTypes,
+} from '../../../../../util/texture/base.js';
+import {
+  kRepresentativeStorageTextureTypeParameters,
+  skipIfStorageTextureReadAccessNotSupported,
+} from '../../../../../util/texture.js';
+import { kAccessModes } from '../../../../types.js';
 import { ShaderValidationTest } from '../../../shader_validation_test.js';
 
 import {
@@ -30,6 +39,7 @@ import {
   getSampleAndBaseTextureTypeForTextureType,
   kNonStorageTextureTypeInfo,
   kTestTextureTypes,
+  skipIfTestTextureReadAccessNotSupported,
 } from './shader_builtin_utils.js';
 
 type TextureLoadArguments = {
@@ -94,6 +104,12 @@ const kValidTextureLoadParameterTypesForStorageTextures: { [n: string]: TextureL
 
 const kNonStorageTextureTypes = keysOf(kValidTextureLoadParameterTypesForNonStorageTextures);
 const kStorageTextureTypes = keysOf(kValidTextureLoadParameterTypesForStorageTextures);
+const kReadableStorageTextureTypeParameters = [
+  ...kPossibleReadOnlyStorageTextureFormats,
+  ...kStorageTextureScalarTypes,
+];
+// Use read access for the shared storage texture types so they can be passed to textureLoad.
+const kTextureLoadTestTypes = kTestTextureTypes.map(type => type.replace(', write>', ', read>'));
 const kValuesTypes = objectsToRecord(kAllScalarsAndVectors);
 
 export const g = makeTestGroup(ShaderValidationTest);
@@ -200,18 +216,18 @@ Validates that only incorrect coords arguments are rejected by ${builtin}
       .combine('textureType', kStorageTextureTypes)
       .combine('coordType', keysOf(kValuesTypes))
       .beginSubcases()
-      .combine('format', kPossibleStorageTextureFormats)
+      .combine('formatOrFamily', kReadableStorageTextureTypeParameters)
       .combine('value', [-1, 0, 1] as const)
       // filter out unsigned types with negative values
       .filter(t => !isUnsignedType(kValuesTypes[t.coordType]) || t.value >= 0)
   )
-  .beforeAllSubcases(t =>
-    t.skipIfLanguageFeatureNotSupported('readonly_and_readwrite_storage_textures')
-  )
   .fn(t => {
-    const { textureType, coordType, format, value } = t.params;
-    t.skipIfTextureFormatNotSupported(format);
-    t.skipIfTextureFormatNotUsableWithStorageAccessMode('read-only', format);
+    const { textureType, coordType, formatOrFamily, value } = t.params;
+    skipIfStorageTextureReadAccessNotSupported(t, 'read');
+    if (!isStorageTextureFamilyType(formatOrFamily)) {
+      t.skipIfTextureFormatNotSupported(formatOrFamily);
+      t.skipIfTextureFormatNotUsableWithStorageAccessMode('read-only', formatOrFamily);
+    }
 
     const coordArgType = kValuesTypes[coordType];
     const { coordsArgTypes, hasArrayIndexArg } =
@@ -221,7 +237,7 @@ Validates that only incorrect coords arguments are rejected by ${builtin}
     const arrayWGSL = hasArrayIndexArg ? ', 0' : '';
 
     const code = `
-@group(0) @binding(0) var t: ${textureType}<${format}, read>;
+@group(0) @binding(0) var t: ${textureType}<${formatOrFamily}, read>;
 @fragment fn fs() -> @location(0) vec4f {
   _ = textureLoad(t, ${coordWGSL}${arrayWGSL});
   return vec4f(0);
@@ -299,18 +315,18 @@ Validates that only incorrect array_index arguments are rejected by ${builtin}
       )
       .combine('arrayIndexType', keysOf(kValuesTypes))
       .beginSubcases()
-      .combine('format', kPossibleStorageTextureFormats)
+      .combine('formatOrFamily', kReadableStorageTextureTypeParameters)
       .combine('value', [-1, 0, 1])
       // filter out unsigned types with negative values
       .filter(t => !isUnsignedType(kValuesTypes[t.arrayIndexType]) || t.value >= 0)
   )
-  .beforeAllSubcases(t =>
-    t.skipIfLanguageFeatureNotSupported('readonly_and_readwrite_storage_textures')
-  )
   .fn(t => {
-    const { textureType, arrayIndexType, format, value } = t.params;
-    t.skipIfTextureFormatNotSupported(format);
-    t.skipIfTextureFormatNotUsableWithStorageAccessMode('read-only', format);
+    const { textureType, arrayIndexType, formatOrFamily, value } = t.params;
+    skipIfStorageTextureReadAccessNotSupported(t, 'read');
+    if (!isStorageTextureFamilyType(formatOrFamily)) {
+      t.skipIfTextureFormatNotSupported(formatOrFamily);
+      t.skipIfTextureFormatNotUsableWithStorageAccessMode('read-only', formatOrFamily);
+    }
 
     const arrayIndexArgType = kValuesTypes[arrayIndexType];
     const args = [arrayIndexArgType.create(value)];
@@ -322,7 +338,7 @@ Validates that only incorrect array_index arguments are rejected by ${builtin}
     const levelWGSL = hasLevelArg ? ', 0' : '';
 
     const code = `
-@group(0) @binding(0) var t: ${textureType}<${format}, read>;
+@group(0) @binding(0) var t: ${textureType}<${formatOrFamily}, read>;
 @fragment fn fs() -> @location(0) vec4f {
   _ = textureLoad(t, ${coordWGSL}, ${arrayWGSL}${levelWGSL});
   return vec4f(0);
@@ -331,6 +347,37 @@ Validates that only incorrect array_index arguments are rejected by ${builtin}
     const expectSuccess =
       isConvertible(arrayIndexArgType, Type.i32) || isConvertible(arrayIndexArgType, Type.u32);
     t.expectCompileResult(expectSuccess, code);
+  });
+
+g.test('access_mode,storage')
+  .specURL('https://gpuweb.github.io/gpuweb/wgsl/#textureload')
+  .desc(
+    'Only readable storage textures support textureLoad. Coordinates and array indices may independently be signed or unsigned.'
+  )
+  .paramsSubcasesOnly(u =>
+    u
+      .combine('textureType', kStorageTextureTypes)
+      .combine('formatOrFamily', kRepresentativeStorageTextureTypeParameters)
+      .combine('access', kAccessModes)
+      .combine('signedCoords', [true, false])
+      .expand('arrayIndex', ({ textureType }) =>
+        kValidTextureLoadParameterTypesForStorageTextures[textureType].hasArrayIndexArg
+          ? [', 0i', ', 0u']
+          : ['']
+      )
+  )
+  .fn(t => {
+    const { textureType, formatOrFamily, access, signedCoords, arrayIndex } = t.params;
+    skipIfStorageTextureReadAccessNotSupported(t, access);
+    const { coordsArgTypes } = kValidTextureLoadParameterTypesForStorageTextures[textureType];
+    const coords = coordsArgTypes[signedCoords ? 0 : 1].create(0).wgsl();
+    t.expectCompileResult(
+      access !== 'write',
+      `
+@group(0) @binding(0) var t: ${textureType}<${formatOrFamily}, ${access}>;
+@compute @workgroup_size(1) fn main() { _ = textureLoad(t, ${coords}${arrayIndex}); }
+`
+    );
   });
 
 g.test('level_argument,non_storage')
@@ -441,12 +488,13 @@ Validates that incompatible texture types don't work with ${builtin}
   )
   .params(u =>
     u
-      .combine('testTextureType', kTestTextureTypes)
+      .combine('testTextureType', kTextureLoadTestTypes)
       .beginSubcases()
       .combine('textureType', kNonStorageTextureTypes)
   )
   .fn(t => {
     const { testTextureType, textureType } = t.params;
+    skipIfTestTextureReadAccessNotSupported(t, testTextureType);
     t.skipIfTextureLoadNotSupportedForTextureType(textureType);
     const { coordsArgTypes, hasArrayIndexArg, hasLevelArg, hasSampleIndexArg } =
       kValidTextureLoadParameterTypesForNonStorageTextures[textureType];
@@ -495,13 +543,13 @@ Validates that incompatible texture types don't work with ${builtin}
   )
   .params(u =>
     u
-      .combine('testTextureType', kTestTextureTypes)
+      .combine('testTextureType', kTextureLoadTestTypes)
       .beginSubcases()
       .combine('textureType', kStorageTextureTypes)
-      .combine('format', kAllTextureFormats)
   )
   .fn(t => {
     const { testTextureType, textureType } = t.params;
+    skipIfTestTextureReadAccessNotSupported(t, testTextureType);
     t.skipIfTextureLoadNotSupportedForTextureType(textureType);
     const { coordsArgTypes, hasArrayIndexArg, hasLevelArg, hasSampleIndexArg } =
       kValidTextureLoadParameterTypesForStorageTextures[textureType];

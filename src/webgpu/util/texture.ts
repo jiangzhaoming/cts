@@ -9,9 +9,33 @@ import {
 } from '../format_info.js';
 import { GPUTestBase } from '../gpu_test.js';
 
+import { kStorageTextureScalarTypes } from './texture/base.js';
 import { getTextureCopyLayout } from './texture/layout.js';
 import { TexelView } from './texture/texel_view.js';
 import { reifyExtent3D, reifyOrigin3D } from './unions.js';
+
+/**
+ * Baseline exact formats for tests that vary family or access, not format support.
+ * These single-channel formats support all three storage access modes without
+ * optional texture-format features.
+ */
+export const kRepresentativeStorageTextureFamilyFormat = {
+  float: 'r32float',
+  sint: 'r32sint',
+  uint: 'r32uint',
+} as const;
+
+export const kRepresentativeStorageTextureTypeParameters = [
+  ...Object.values(kRepresentativeStorageTextureFamilyFormat),
+  ...kStorageTextureScalarTypes,
+];
+
+/** Skip read or read_write storage access when the WGSL language feature is unavailable. */
+export function skipIfStorageTextureReadAccessNotSupported(t: GPUTestBase, access: string) {
+  if (access === 'read' || access === 'read_write') {
+    t.skipIfLanguageFeatureNotSupported('readonly_and_readwrite_storage_textures');
+  }
+}
 
 // Note: For values that are supposedly unused we use 0.123 as a sentinel for
 // float formats and 123 for integer formats. For example, rendering to r8unorm

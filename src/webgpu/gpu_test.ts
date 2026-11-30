@@ -29,6 +29,7 @@ import {
   SizedTextureFormat,
   EncodableTextureFormat,
   isCompressedTextureFormat,
+  getRequiredFeatureForStorageTextureAccess,
   getRequiredFeatureForTextureFormat,
   isTextureFormatUsableAsRenderAttachment,
   isTextureFormatMultisampled,
@@ -42,6 +43,7 @@ import {
   isTextureFormatFilterable,
   isTextureFormatBlendable,
 } from './format_info.js';
+import type { AccessMode } from './shader/types.js';
 import { checkElementsEqual, checkElementsBetween } from './util/check_contents.js';
 import { CommandBufferMaker, EncoderType } from './util/command_buffer_maker.js';
 import { ScalarType } from './util/conversion.js';
@@ -244,6 +246,25 @@ export class GPUTestSubcaseBatchState extends SubcaseBatchState {
       if (format !== undefined) {
         features.add(getRequiredFeatureForTextureFormat(format));
       }
+    }
+
+    this.selectDeviceOrSkipTestCase(Array.from(features));
+  }
+
+  /**
+   * Selects a device with the union of format and storage-access feature requirements.
+   * This does not check whether each pair is usable on that device.
+   */
+  selectDeviceForStorageTextureFormatOrSkipTestCase(
+    formatAccesses: readonly {
+      format: GPUTextureFormat;
+      access: GPUStorageTextureAccess | AccessMode;
+    }[]
+  ): void {
+    const features = new Set<GPUFeatureName | undefined>();
+    for (const { format, access } of formatAccesses) {
+      features.add(getRequiredFeatureForTextureFormat(format));
+      features.add(getRequiredFeatureForStorageTextureAccess(format, access));
     }
 
     this.selectDeviceOrSkipTestCase(Array.from(features));
@@ -574,7 +595,7 @@ export class GPUTestBase extends Fixture<GPUTestSubcaseBatchState> {
   }
 
   skipIfTextureFormatNotUsableWithStorageAccessMode(
-    access: GPUStorageTextureAccess | 'read' | 'write' | 'read_write',
+    access: GPUStorageTextureAccess | AccessMode,
     ...formats: (GPUTextureFormat | undefined)[]
   ) {
     for (const format of formats) {

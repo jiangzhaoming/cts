@@ -4,10 +4,13 @@ Validation tests for the readonly_and_readwrite_storage_textures language featur
 
 import { makeTestGroup } from '../../../../common/framework/test_group.js';
 import { hasFeature } from '../../../../common/util/util.js';
+import { kStorageTextureViewDimensions } from '../../../capability_info.js';
 import {
   kPossibleStorageTextureFormats,
   kTextureFormatsTier1EnablesStorageReadOnlyWriteOnly,
 } from '../../../format_info.js';
+import { kStorageTextureScalarTypes, storageTextureType } from '../../../util/texture/base.js';
+import { kAccessModes } from '../../types.js';
 import { ShaderValidationTest } from '../shader_validation_test.js';
 
 export const g = makeTestGroup(ShaderValidationTest);
@@ -57,6 +60,22 @@ g.test('var_decl')
 
     const source = `@group(0) @binding(0) var t : ${type}<${format}, ${access}>;`;
     t.expectCompileResult(valid, source);
+  });
+
+g.test('var_decl,formatless')
+  .desc('Formatless read and read_write need the WGSL language feature but no directive.')
+  .paramsSubcasesOnly(u =>
+    u
+      .combine('dimension', kStorageTextureViewDimensions)
+      .combine('family', kStorageTextureScalarTypes)
+      .combine('access', kAccessModes)
+  )
+  .fn(t => {
+    const { dimension, family, access } = t.params;
+    t.expectCompileResult(
+      access === 'write' || t.hasLanguageFeature(kAccessModeFeatureName),
+      `@group(0) @binding(0) var t: ${storageTextureType(dimension, family, access)};`
+    );
   });
 
 g.test('textureBarrier')
